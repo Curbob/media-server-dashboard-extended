@@ -6,7 +6,7 @@ becomes its GitHub release text, so write it for the people who run the dashboar
 ## Unreleased
 
 Added:
-- VPN check with a security guard (Settings → Live feed, off until switched on). Every two minutes the dashboard asks ipinfo.io which internet provider its traffic leaves through, so it works with any VPN on its machine or the router, Docker containers included. Your home provider, set once with "This is my home connection" or by typing its name, means the VPN is down: the guard at the data center door is gone, a red light spins, the sign flashes red, and the live feed and the problem banners say so. Any other provider means it is on. Only the provider and country are kept, never the address.
+- VPN check with a security guard (Settings → Live feed, off until switched on). Every two minutes the dashboard asks ipinfo.io which internet provider its traffic leaves through, so it works with any VPN on its machine or the router, Docker containers included. Your home provider, set once with "This is my home connection" or by typing its name, means the VPN is down: the guard in the data center is gone, a red light spins, the sign flashes red, and the live feed and the problem banners say so. Any other provider means it is on. Only the provider and country are kept, never the address.
 
 ## 0.5.4 - 2026-12-14
 
