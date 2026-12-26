@@ -1098,19 +1098,23 @@ def gluetun_check(url, key):
 
 
 def vpn_verdict(look, home_asn, home_provider):
-    """"down" when the traffic leaves through the home provider, "on" otherwise, "unset" before the home one is known."""
+    """"down" when the traffic leaves through the home provider, "on" when it is another one, "unset" before the home
+    one is known, and "unknown" when the answer has nothing to compare with it: not knowing must not look like all clear."""
     if not home_asn and not home_provider:
         return "unset"
-    if home_asn:
+    if home_asn:  # set by the button: compare the provider's number
+        if not look["asn"]:
+            return "unknown"
         return "down" if look["asn"] == home_asn else "on"
-    return "down" if home_provider.strip().lower() in look["provider"].lower() else "on"  # typed: a part of the name
+    if not look["provider"]:  # typed: compare a part of the name
+        return "unknown"
+    return "down" if home_provider.strip().lower() in look["provider"].lower() else "on"
 
 
 def read_vpn():
     if not VPN.get("enabled"):
         state["vpn"] = {"status": "off"}  # the check is switched off
         return
-    before = state["vpn"].get("status")
     gluetun = VPN.get("mode") == "gluetun"
     try:
         if gluetun:
@@ -1118,17 +1122,15 @@ def read_vpn():
         else:
             look = vpn_lookup()
             status = vpn_verdict(look, VPN.get("home_asn") or "", VPN.get("home_provider") or "")
-            why = f"traffic is leaving through your home connection ({look['provider']})" if status == "down" else ""
+            why = {"down": f"traffic is leaving through your home connection ({look['provider']})",
+                   "unknown": "the lookup named no provider to compare with your home connection"}.get(status, "")
     except FAIL as e:
         refused = isinstance(e, urllib.error.HTTPError) and e.code in (401, 403)
         why = ("gluetun refused the API key" if refused else "no answer from gluetun") if gluetun else "no answer from the check"
         state["vpn"] = {**state["vpn"], "status": "unknown", "why": why}
         return
+    # The feed hears of it from watch_alerts(): "VPN is down: ..." and "solved: ...", and nothing while it is hidden.
     state["vpn"] = {"status": status, "provider": look.get("provider", ""), "country": look.get("country", ""), "why": why, "via": "gluetun" if gluetun else ""}
-    if status == "down" and before != "down":
-        LIVE.emit("VPN", "health", f"is down: {why}", "error")
-    elif status == "on" and before == "down":
-        LIVE.emit("VPN", "recover", "is back on" + (f": traffic goes out through {look['provider']}" if look.get("provider") else ""), "success")
 
 
 def read_bazarr():

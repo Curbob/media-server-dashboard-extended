@@ -2,7 +2,9 @@
 
 gluetun runs the VPN in a container, and only the containers set to use its network go through it. That is a
 common way to keep just the download client behind a VPN. The dashboard isn't behind it, so it asks gluetun
-itself: Settings → Live feed → VPN check → "The VPN runs in a gluetun container".
+itself: Settings → Live feed → VPN check → "The VPN runs in a gluetun container". Keep the dashboard itself outside
+gluetun: it compares gluetun's address with its own, and behind gluetun both would always be the same, which
+it reports as a leak.
 
 This folder starts gluetun with ProtonVPN (WireGuard) and a tiny `behind-vpn` container that prints the address
 it goes out with every minute, as a download client would. Your other containers aren't touched.

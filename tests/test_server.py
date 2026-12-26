@@ -941,12 +941,21 @@ class VPNCheck(unittest.TestCase):
         server.VPN_LOOKUP = f"http://127.0.0.1:{self.srv.server_port}/json"
         server.VPN.clear(); server.VPN.update(enabled=True, home_asn="AS7922", home_provider="Comcast Cable Communications, LLC")
         server.state["vpn"] = {"status": "unknown"}
+        self.saved_seen = server.alert_seen
 
     def tearDown(self):
         self.srv.shutdown()
         server.VPN_LOOKUP = self.saved[0]
         server.VPN.clear(); server.VPN.update(self.saved[1])
         server.state["vpn"] = self.saved[2]
+        server.alert_seen = self.saved_seen
+
+    def check(self):
+        """One round as the running dashboard does it: the check, then the alert watcher. The VPN's new feed lines."""
+        mark = server.LIVE.next_id
+        server.read_vpn()
+        server.watch_alerts()
+        return [e for e in server.LIVE.recent(50) if e["id"] >= mark and e["source"] == "VPN"]
 
     def test_lookup_keeps_provider_and_country_but_not_the_address(self):
         self.assertEqual(server.vpn_lookup(), {"asn": "AS209103", "provider": "Proton AG", "country": "CH"})
@@ -955,18 +964,42 @@ class VPNCheck(unittest.TestCase):
         self.assertNotIn("203.0.113.7", json.dumps(server.state["vpn"]))
 
     def test_home_provider_means_down_then_back(self):
-        server.read_vpn()
+        self.assertEqual(self.check(), [])
         self.answer = {"ip": "198.51.100.4", "org": "AS7922 Comcast Cable Communications, LLC", "country": "US"}
-        server.read_vpn()
+        lines = self.check()
         self.assertEqual(server.state["vpn"]["status"], "down")
         self.assertTrue(any(a["source"] == "VPN" and a["level"] == "error" for a in server.alerts()))
-        last = server.LIVE.recent(2)
-        self.assertTrue(any(e["source"] == "VPN" and e["level"] == "error" and "home connection" in e["text"] for e in last), last)
+        # one line, from the alert watcher, not a second one from the check itself
+        self.assertEqual([(e["level"], e["text"]) for e in lines if e["via"] != "game"],
+                         [("error", "VPN is down: traffic is leaving through your home connection (Comcast Cable Communications, LLC)")])
+        self.assertEqual(self.check(), [])  # still down: nothing new
         self.answer = {"org": "AS9009 M247 Europe SRL", "country": "NL"}  # another Proton server, another owner: still on
-        server.read_vpn()
+        lines = self.check()
         self.assertEqual(server.state["vpn"]["status"], "on")
-        self.assertTrue(any(e["source"] == "VPN" and e["kind"] == "recover" for e in server.LIVE.recent(2)))
+        self.assertEqual([e["kind"] for e in lines if e["via"] != "game"], ["recover"])
         self.assertFalse(any(a["source"] == "VPN" for a in server.alerts()))
+
+    def test_hidden_problem_gets_no_feed_lines(self):
+        import unittest.mock
+        self.check()
+        self.answer = {"org": "AS7922 Comcast Cable Communications, LLC", "country": "US"}
+        with unittest.mock.patch.object(server, "visible_alerts", lambda: ([], [])):  # the user hid it
+            self.assertEqual(self.check(), [])
+        self.assertEqual(server.state["vpn"]["status"], "down")  # the guard still knows
+
+    def test_no_provider_in_the_answer_is_unknown_not_on(self):
+        self.answer = {"ip": "203.0.113.7", "country": "CH"}  # no "org" at all
+        server.read_vpn()
+        self.assertEqual(server.state["vpn"]["status"], "unknown")
+        self.assertIn("named no provider", server.state["vpn"]["why"])
+        self.assertFalse(any(a["source"] == "VPN" for a in server.alerts()))
+        # a provider's name but no number, while the home connection was saved by its number
+        self.answer = {"org": "Proton AG", "country": "CH"}
+        server.read_vpn()
+        self.assertEqual(server.state["vpn"]["status"], "unknown")
+        # typed home name: a number alone has no name to compare
+        self.assertEqual(server.vpn_verdict({"asn": "AS1", "provider": ""}, "", "comcast"), "unknown")
+        self.assertEqual(server.vpn_verdict({"asn": "", "provider": "Proton AG"}, "", "comcast"), "on")
 
     def test_typed_provider_matches_part_of_the_name(self):
         server.VPN.update(home_asn="", home_provider="comcast")
@@ -1041,15 +1074,16 @@ class Gluetun(VPNCheck):
         self.assertEqual(set(self.keys), {"readonly-key"})
 
     def test_home_provider_means_down_then_back(self):
-        server.read_vpn()
+        self.assertEqual(self.check(), [])  # the first round only takes note, as after a start
         self.glu["status"] = "stopped"
-        server.read_vpn()
+        lines = self.check()
         self.assertEqual((server.state["vpn"]["status"], server.state["vpn"]["why"]), ("down", "gluetun says the VPN is stopped"))
         self.assertTrue(any(a["source"] == "VPN" and "stopped" in a["message"] for a in server.alerts()))
+        self.assertEqual([e["text"] for e in lines if e["via"] != "game"], ["VPN is down: gluetun says the VPN is stopped"])
         self.glu["status"] = "running"
-        server.read_vpn()
+        lines = self.check()
         self.assertEqual(server.state["vpn"]["status"], "on")
-        self.assertTrue(any(e["source"] == "VPN" and e["kind"] == "recover" for e in server.LIVE.recent(2)))
+        self.assertEqual([e["kind"] for e in lines if e["via"] != "game"], ["recover"])
 
     def test_leak_same_address_as_the_dashboard(self):
         self.answer = {"ip": "185.159.157.9", "org": "AS7922 Comcast", "country": "US"}  # the dashboard goes out the same way
@@ -1063,6 +1097,17 @@ class Gluetun(VPNCheck):
 
     def test_typed_provider_matches_part_of_the_name(self):
         self.skipTest("only for the self check")
+
+    def test_no_provider_in_the_answer_is_unknown_not_on(self):
+        self.skipTest("only for the self check: gluetun says itself whether its VPN runs")
+
+    def test_hidden_problem_gets_no_feed_lines(self):
+        import unittest.mock
+        self.check()
+        self.glu["status"] = "stopped"
+        with unittest.mock.patch.object(server, "visible_alerts", lambda: ([], [])):
+            self.assertEqual(self.check(), [])
+        self.assertEqual(server.state["vpn"]["status"], "down")
 
     def test_no_answer_is_unknown_and_switched_off_is_off(self):
         server.VPN["gluetun_key"] = "wrong"

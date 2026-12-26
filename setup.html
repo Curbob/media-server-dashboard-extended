@@ -239,7 +239,7 @@ nav button.dirty::after { content: ' •'; color: #9cc4ff; }
         <input type="hidden" id="vpnHomeAsn">
       </div>
       <div id="vpnGluetun" class="body" hidden>
-        <p class="hint">The dashboard asks gluetun's control server (port 8000) whether the VPN runs and which address it has, and compares that with its own: the same address means gluetun's traffic leaks out through your home connection. Give it an API key that may only read, in gluetun's <code>/gluetun/auth/config.toml</code>:</p>
+        <p class="hint">The dashboard asks gluetun's control server (port 8000) whether the VPN runs and which address it has, and compares that with its own: the same address means gluetun's traffic leaks out through your home connection. So the dashboard itself must <b>not</b> run behind gluetun: both addresses would then always be the same, and it would report a leak. Give it an API key that may only read, in gluetun's <code>/gluetun/auth/config.toml</code>:</p>
         <pre class="tpl">[[roles]]
 name = "dashboard"
 routes = ["GET /v1/vpn/status", "GET /v1/publicip/ip"]
